@@ -205,14 +205,16 @@ button:hover {
 
 .header {
     display: flex;
-    position: sticky;
+    position: fixed;
     align-items: center;
     top: 0;
+    left: 0;
+    right: 0;
     background: black;
     color: white;
     gap: 20px;
     padding: 0px 20px;
-    z-index: 1;
+    z-index: 9999;
     border-bottom: 1px solid white;
     height: 24px;
 }
@@ -257,6 +259,7 @@ button:hover {
 
 .standings {
     position: relative;
+    margin-top: 25px;
     background-image: repeating-linear-gradient(180deg, #3c3c3c 0px, #3c3c3c 70px, black 70px, black 140px);
 }
 
