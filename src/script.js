@@ -13,6 +13,112 @@ function uniqueByKey(array, key) {
     });
 }
 
+let resolverConfig = {
+    scoreDecimals: 0,
+    timeDecimals: 0,
+    animDurationPerRow: 700,
+    autoDelay: 500,
+};
+
+function loadConfig() {
+    resolverConfig.scoreDecimals = Math.max(0, parseInt(document.getElementById("config-score-decimals").value) || 0);
+    resolverConfig.timeDecimals = Math.max(0, parseInt(document.getElementById("config-time-decimals").value) || 0);
+    resolverConfig.animDurationPerRow = Math.max(200, parseInt(document.getElementById("config-anim-per-row").value) || 700);
+    resolverConfig.autoDelay = Math.max(0, parseInt(document.getElementById("config-auto-delay").value) || 500);
+}
+
+function formatScore(score) {
+    return resolverConfig.scoreDecimals > 0 ? Number(score).toFixed(resolverConfig.scoreDecimals) : Math.round(score);
+}
+
+function formatTime(time) {
+    return resolverConfig.timeDecimals > 0 ? Number(time).toFixed(resolverConfig.timeDecimals) : Math.round(time);
+}
+
+class Animator {
+    constructor(x, acceleration, maxSpeed) {
+        this.acceleration = acceleration;
+        this.maxSpeed = maxSpeed;
+        this.xInitial = x;
+        this.xTarget = x;
+        this.accSign = 1;
+        this.t1 = 0;
+        this.tCoast = 0;
+        this.t = 0;
+    }
+
+    incrementTimeMs(dt) { this.t += dt; }
+
+    getValue() {
+        const tt = this.t / 1000;
+        if (tt <= 0) return this.xInitial;
+        const { xInitial, xTarget, t1, tCoast, acceleration, maxSpeed, accSign } = this;
+        const sa = accSign * acceleration;
+        const sv = accSign * maxSpeed;
+        if (tt < t1) {
+            return xInitial + sa * tt * tt / 2;
+        } else if (tt < t1 + tCoast) {
+            return xInitial + sa * t1 * t1 / 2 + (tt - t1) * sv;
+        } else if (tt < t1 * 2 + tCoast) {
+            const r = (t1 * 2 + tCoast) - tt;
+            return xTarget - sa * r * r / 2;
+        }
+        return xTarget;
+    }
+
+    setTarget(x) {
+        if (Math.abs(x - this.xTarget) < 0.001) return;
+        this.xInitial = this.getValue();
+        this.xTarget = x;
+        this.t = 0;
+        const dist = Math.abs(x - this.xInitial);
+        if (dist < 0.001) { this.t1 = 0; this.tCoast = 0; return; }
+        this.accSign = x > this.xInitial ? 1 : -1;
+        this.t1 = Math.sqrt(dist / this.acceleration);
+        const mt = this.maxSpeed / this.acceleration;
+        if (this.t1 > mt) {
+            this.tCoast = (dist - this.acceleration * mt * mt) / this.maxSpeed;
+            this.t1 = mt;
+        } else {
+            this.tCoast = 0;
+        }
+    }
+
+    resetToTarget() { this.xInitial = this.xTarget; this.t1 = 0; this.tCoast = 0; this.t = 0; }
+    getDurationMs() { return (this.t1 * 2 + this.tCoast) * 1000; }
+}
+
+const teamAnimators = new Map();
+const teamBoxMap = new Map();
+
+let animFrameId = null;
+let lastFrameTime = null;
+
+function startAnimationLoop() {
+    if (animFrameId !== null) return;
+    lastFrameTime = performance.now();
+    animFrameId = requestAnimationFrame(animTick);
+}
+
+function stopAnimationLoop() {
+    if (animFrameId !== null) { cancelAnimationFrame(animFrameId); animFrameId = null; }
+}
+
+function animTick(ts) {
+    const dt = ts - lastFrameTime;
+    lastFrameTime = ts;
+    const total = teamAnimators.size;
+    teamAnimators.forEach((anim, name) => {
+        anim.incrementTimeMs(dt);
+        const box = teamBoxMap.get(name);
+        if (box) {
+            box.style.top = anim.getValue() * 70 + 'px';
+            box.style.zIndex = total - anim.xTarget;
+        }
+    });
+    animFrameId = requestAnimationFrame(animTick);
+}
+
 function getColorForScore(score, maxScore) {
     score = Math.max(0, Math.min(maxScore, score));
 
@@ -378,6 +484,8 @@ function startContest() {
         return;
     }
 
+    loadConfig();
+
     document.getElementById("input-screen").classList.toggle("hidden");
     document.getElementById("splash-screen").classList.toggle("hidden");
     currentScreen = 1;
@@ -395,7 +503,7 @@ function startContest() {
 }
 
 function formatScoreAndTime(score, submissionsBefore, submissionsAfter, submitMinutes) {
-    return `${score} (${submissionsBefore} + ${submissionsAfter}, ${submitMinutes})`;
+    return `${formatScore(score)} (${submissionsBefore} + ${submissionsAfter}, ${formatTime(submitMinutes)})`;
 }
 
 let penaltyPerSubmission = 20;
@@ -412,6 +520,9 @@ let currentIndex = 0;
 let currentAction = 0; // 0: Next user, 1: Next unfrozen problem, 2: Open unfrozen problem
 
 function processContest() {
+    stopAnimationLoop();
+    teamAnimators.clear();
+    teamBoxMap.clear();
     isStarting = false;
 
     if (currentScreen == 1) {
@@ -423,6 +534,9 @@ function processContest() {
     const { contest, problems, contestants, submissions } = JSON.parse(document.getElementById("json-data").value);
 
     penaltyPerSubmission = contest.penaltyMinutes;
+
+    const animAcc = (2000 / resolverConfig.animDurationPerRow) ** 2;
+    const animMaxSpeed = animAcc * 1.75;
 
     problems.forEach((problem, index) => {
         problemIndex[problem.index] = index;
@@ -546,9 +660,12 @@ function processContest() {
         "international grandmaster": "red",
     }
 
-    standings.forEach((user) => {
+    standings.forEach((user, rowIndex) => {
         const rankBox = document.createElement('div');
         rankBox.classList.add('rank-box');
+        rankBox.style.top = rowIndex * 70 + 'px';
+        teamBoxMap.set(user.name, rankBox);
+        teamAnimators.set(user.name, new Animator(rowIndex, animAcc, animMaxSpeed));
 
         const rankDiv = document.createElement('div');
         rankDiv.classList.add('rank');
@@ -588,7 +705,7 @@ function processContest() {
             } else {
                 pointBox.textContent = problem.index;
                 pointBox.style.background = "#282828";
-                pointBox.style.color = "##646464";
+                pointBox.style.color = "#646464";
             }
             problemPointsDiv.appendChild(pointBox);
         });
@@ -598,11 +715,11 @@ function processContest() {
 
         const totalScoreDiv = document.createElement("div");
         totalScoreDiv.classList.add("total-score");
-        totalScoreDiv.textContent = user.totalScore;
+        totalScoreDiv.textContent = formatScore(user.totalScore);
 
         const totalTimeDiv = document.createElement("div");
         totalTimeDiv.classList.add("total-time");
-        totalTimeDiv.textContent = user.totalTime;
+        totalTimeDiv.textContent = formatTime(user.totalTime);
 
         rankBox.appendChild(rankDiv);
         rankBox.appendChild(logoDiv);
@@ -613,31 +730,27 @@ function processContest() {
         standingsContainer.appendChild(rankBox);
     });
 
+    standingsContainer.style.height = standings.length * 70 + 'px';
+    startAnimationLoop();
     isStarting = true;
 }
 
-const transitionStyle = "top 1s ease-in-out";
 
 function getBoxByName(name) {
-    const rankBoxes = document.querySelectorAll(".rank-box");
-    for (let i = 0; i < rankBoxes.length; i++) {
-        if (rankBoxes[i].querySelector(".name").textContent == name) {
-            return rankBoxes[i];
-        }
-    }
-
-    return null;
+    return teamBoxMap.get(name) || null;
 }
 
 function run(auto = false) {
     return new Promise(resolve => {
-        const scrollToBox = document.querySelectorAll(`.rank-box`)[Math.min(currentIndex + 1, standings.length - 1)];
-        scrollToBox.scrollIntoView({ behavior: "smooth", block: "end" });
+        if (currentIndex > 0) {
+            const headerH = document.getElementById('header').offsetHeight;
+            const rowBottom = headerH + (currentIndex + 2) * 70;
+            window.scrollTo({ top: Math.max(0, rowBottom - window.innerHeight), behavior: 'smooth' });
+        }
 
         if (currentAction == 0) {
             if (currentIndex < standings.length - 1) {
-                const previousBox = document.querySelectorAll(`.rank-box`)[currentIndex + 1];
-                previousBox.style.background = "transparent";
+                teamBoxMap.get(standings[currentIndex + 1].name).style.background = "transparent";
             }
 
             if (currentIndex == -1) {
@@ -646,8 +759,8 @@ function run(auto = false) {
                 return;
             }
 
-            const unfrozenIndex = standings[currentIndex].problems.findIndex(problem => problem.submitAfterFreeze);
-            const currentBox = document.querySelectorAll(`.rank-box`)[currentIndex];
+            const unfrozenIndex = standings[currentIndex].problems.findIndex(p => p.submitAfterFreeze);
+            const currentBox = teamBoxMap.get(standings[currentIndex].name);
             currentBox.style.background = "#5782d9";
 
             if (unfrozenIndex == -1) {
@@ -656,48 +769,42 @@ function run(auto = false) {
                 currentAction = 1;
             }
 
-            setTimeout(() => {
-                resolve();
-            }, auto ? 500 : 0);
+            setTimeout(resolve, auto ? resolverConfig.autoDelay : 0);
+
         } else if (currentAction == 1) {
-            const unfrozenIndex = standings[currentIndex].problems.findIndex(problem => problem.submitAfterFreeze);
+            const unfrozenIndex = standings[currentIndex].problems.findIndex(p => p.submitAfterFreeze);
             if (unfrozenIndex == -1) {
                 currentAction = 0;
                 currentIndex--;
-                setTimeout(() => {
-                    resolve();
-                }, auto ? 500 : 0);
+                setTimeout(resolve, auto ? resolverConfig.autoDelay : 0);
             } else {
                 const currentProblem = standings[currentIndex].problems[unfrozenIndex];
-                const currentBox = document.querySelectorAll(`.rank-box`)[currentIndex];
-                const problemPointsDiv = currentBox.querySelector(".problem-points");
-                const problemBox = problemPointsDiv.children[problemIndex[currentProblem.index]];
-                problemBox.style.borderColor = "lightgray";
+                const currentBox = teamBoxMap.get(standings[currentIndex].name);
+                currentBox.querySelector(".problem-points").children[problemIndex[currentProblem.index]].style.borderColor = "lightgray";
                 currentAction = 2;
-
-                setTimeout(() => {
-                    resolve();
-                }, auto ? 500 : 0);
+                setTimeout(resolve, auto ? resolverConfig.autoDelay : 0);
             }
+
         } else if (currentAction == 2) {
-            const unfrozenIndex = standings[currentIndex].problems.findIndex(problem => problem.submitAfterFreeze);
+            const unfrozenIndex = standings[currentIndex].problems.findIndex(p => p.submitAfterFreeze);
             const currentProblem = standings[currentIndex].problems[unfrozenIndex];
-            const currentBox = document.querySelectorAll(`.rank-box`)[currentIndex];
-            const problemPointsDiv = currentBox.querySelector(".problem-points");
-            const problemBox = problemPointsDiv.children[problemIndex[currentProblem.index]];
+            const currentBox = teamBoxMap.get(standings[currentIndex].name);
+            const problemBox = currentBox.querySelector(".problem-points").children[problemIndex[currentProblem.index]];
             const totalScoreDiv = currentBox.querySelector(".total-score");
             const totalTimeDiv = currentBox.querySelector(".total-time");
+
             problemBox.textContent = formatScoreAndTime(currentProblem.afterFreeze[0], currentProblem.afterFreeze[2], currentProblem.afterFreeze[3], currentProblem.afterFreeze[1]);
             problemBox.style.background = getColorForScore(currentProblem.afterFreeze[0], problemScore[currentProblem.index]);
             problemBox.style.color = "#ffffff";
-            totalScoreDiv.textContent = standings[currentIndex].totalScore += currentProblem.afterFreeze[0] - (currentProblem.beforeFreeze ? currentProblem.beforeFreeze[0] : 0);
-            totalTimeDiv.textContent = standings[currentIndex].totalTime += getTotalPenalty(currentProblem.afterFreeze[1], currentProblem.afterFreeze[2]) - (currentProblem.beforeFreeze ? getTotalPenalty(currentProblem.beforeFreeze[1], currentProblem.beforeFreeze[2]) : 0);
-            currentProblem.submitAfterFreeze = false;
             problemBox.style.borderColor = "transparent";
+            totalScoreDiv.textContent = formatScore(standings[currentIndex].totalScore += currentProblem.afterFreeze[0] - (currentProblem.beforeFreeze ? currentProblem.beforeFreeze[0] : 0));
+            totalTimeDiv.textContent = formatTime(standings[currentIndex].totalTime += getTotalPenalty(currentProblem.afterFreeze[1], currentProblem.afterFreeze[2]) - (currentProblem.beforeFreeze ? getTotalPenalty(currentProblem.beforeFreeze[1], currentProblem.beforeFreeze[2]) : 0));
+            currentProblem.submitAfterFreeze = false;
 
             let newIndex = currentIndex;
             for (let i = currentIndex; i >= 0; i--) {
-                if (standings[currentIndex].totalScore > standings[i].totalScore || (standings[currentIndex].totalScore == standings[i].totalScore && standings[currentIndex].totalTime < standings[i].totalTime)) {
+                if (standings[currentIndex].totalScore > standings[i].totalScore ||
+                    (standings[currentIndex].totalScore == standings[i].totalScore && standings[currentIndex].totalTime < standings[i].totalTime)) {
                     newIndex = i;
                 }
             }
@@ -706,96 +813,81 @@ function run(auto = false) {
             standings.splice(newIndex, 0, user);
 
             for (let i = newIndex; i < standings.length; i++) {
-                if (i == 0) {
-                    standings[i].rank = 1;
-                } else {
-                    if (standings[i].totalScore == standings[i - 1].totalScore && standings[i].totalTime == standings[i - 1].totalTime) {
-                        standings[i].rank = standings[i - 1].rank;
-                    } else {
-                        standings[i].rank = i + 1;
-                    }
-                }
-
-                const rankBox = getBoxByName(standings[i].name);
-                rankBox.querySelector(".rank").textContent = standings[i].rank;
+                standings[i].rank = (i == 0 || !(standings[i].totalScore == standings[i - 1].totalScore && standings[i].totalTime == standings[i - 1].totalTime))
+                    ? i + 1 : standings[i - 1].rank;
+                teamBoxMap.get(standings[i].name).querySelector(".rank").textContent = standings[i].rank;
             }
 
             if (newIndex != currentIndex) {
-                currentBox.style.transition = transitionStyle;
-                currentBox.style.top = `${70 * (newIndex - currentIndex)}px`;
-                for (let i = currentIndex - 1; i >= newIndex; i--) {
-                    const box = document.querySelectorAll(`.rank-box`)[i];
-                    box.style.transition = transitionStyle;
-                    box.style.top = "70px";
+                const savedCurrentIndex = currentIndex;
+
+                for (let i = newIndex; i <= savedCurrentIndex; i++) {
+                    teamAnimators.get(standings[i].name)?.setTarget(i);
                 }
 
-                setTimeout(() => {
-                    const rankContainer = document.getElementById('standings');
-                    rankContainer.insertBefore(currentBox, rankContainer.children[newIndex]);
-                    for (let i = currentIndex; i >= newIndex; i--) {
-                        const box = document.querySelectorAll(`.rank-box`)[i];
-                        box.style.transition = "none";
-                        box.style.top = "";
-                    }
+                teamBoxMap.get(standings[newIndex].name).style.background = "transparent";
+                teamBoxMap.get(standings[savedCurrentIndex].name).style.background = "#5782d9";
 
-                    document.querySelectorAll(`.rank-box`)[newIndex].style.background = "transparent"
-                    document.querySelectorAll(`.rank-box`)[currentIndex].style.background = "#5782d9";
+                const nextUnfrozenIndex = standings[currentIndex].problems.findIndex(p => p.submitAfterFreeze);
+                if (nextUnfrozenIndex == -1) { currentIndex--; currentAction = 0; }
+                else { currentAction = 1; }
 
-                    const nextUnfrozenIndex = standings[currentIndex].problems.findIndex(problem => problem.submitAfterFreeze);
-                    if (nextUnfrozenIndex == -1) {
-                        currentIndex--;
-                        currentAction = 0;
-                    } else {
-                        currentAction = 1;
-                    }
+                setTimeout(resolve, auto ? resolverConfig.autoDelay : 0);
 
-                    setTimeout(() => {
-                        resolve();
-                    }, auto ? 500 : 0);
-                }, 1000);
             } else {
-                const nextUnfrozenIndex = standings[currentIndex].problems.findIndex(problem => problem.submitAfterFreeze);
-                if (nextUnfrozenIndex == -1) {
-                    currentIndex--;
-                    currentAction = 0;
-                } else {
-                    currentAction = 1;
-                }
-
-                setTimeout(() => {
-                    resolve();
-                }, auto ? 500 : 0);
+                const nextUnfrozenIndex = standings[currentIndex].problems.findIndex(p => p.submitAfterFreeze);
+                if (nextUnfrozenIndex == -1) { currentIndex--; currentAction = 0; }
+                else { currentAction = 1; }
+                setTimeout(resolve, auto ? resolverConfig.autoDelay : 0);
             }
         }
     });
 }
 
 let isRunning = false;
+let isAuto = false;
+
+async function runAutoLoop() {
+    while (isAuto && (currentIndex >= 0 || currentAction == 0)) {
+        isRunning = true;
+        await run(true);
+        isRunning = false;
+    }
+    isAuto = false;
+    isRunning = false;
+}
 
 document.addEventListener("keydown", async function (event) {
     if (currentScreen == 1) {
         if (event.key == 'Enter') {
             processContest();
         }
-
         return;
     }
 
-    if (!isStarting || isRunning) {
-        return;
-    }
+    if (!isStarting) return;
 
-    isRunning = true;
+    const key = event.key;
 
-    if (event.key == 'n' || event.key == 'N') {
-        await run();
-    } else if (event.key == 'a' || event.key == 'A') {
-        while (currentIndex >= 0 || currentAction == 0) {
-            await run(true);
-        }
-    } else if (event.key == 'r' || event.key == 'R') {
+    if (key == 'r' || key == 'R') {
+        isAuto = false;
         processContest();
+        return;
     }
 
-    isRunning = false;
+    if (key == 'a' || key == 'A') {
+        if (isAuto) {
+            isAuto = false;
+        } else {
+            isAuto = true;
+            runAutoLoop();
+        }
+        return;
+    }
+
+    if ((key == 'n' || key == 'N') && !isAuto && !isRunning) {
+        isRunning = true;
+        await run();
+        isRunning = false;
+    }
 });

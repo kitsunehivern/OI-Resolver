@@ -159,6 +159,37 @@ textarea {
     display: none;
 }
 
+details {
+    color: white;
+}
+
+details > summary {
+    cursor: pointer;
+    user-select: none;
+    font-size: 0.8rem;
+    list-style: none;
+    padding: 4px 0;
+}
+
+details > summary::-webkit-details-marker {
+    display: none;
+}
+
+details > summary::before {
+    content: "▸ ";
+}
+
+details[open] > summary::before {
+    content: "▾ ";
+}
+
+.config-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    padding-top: 8px;
+}
+
 button {
     padding: 10px;
     background-color: #28a745;
@@ -225,12 +256,14 @@ button:hover {
 }
 
 .standings {
+    position: relative;
     background-image: repeating-linear-gradient(180deg, #3c3c3c 0px, #3c3c3c 70px, black 70px, black 140px);
 }
 
 .rank-box {
-    position: relative;
-    top: 0px;
+    position: absolute;
+    left: 0;
+    right: 0;
     display: flex;
     align-items: center;
     height: 70px;

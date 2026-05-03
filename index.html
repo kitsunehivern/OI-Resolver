@@ -48,6 +48,27 @@
                     <label for="json-data">Contest data (JSON format)</label>
                     <textarea id="json-data" spellcheck="false"></textarea>
                 </div>
+                <details id="config-expander">
+                    <summary>Resolver Config</summary>
+                    <div class="config-grid">
+                        <div class="form-component">
+                            <label for="config-score-decimals">Score decimal places</label>
+                            <input type="number" id="config-score-decimals" value="0" min="0" max="6">
+                        </div>
+                        <div class="form-component">
+                            <label for="config-time-decimals">Time decimal places</label>
+                            <input type="number" id="config-time-decimals" value="0" min="0" max="6">
+                        </div>
+                        <div class="form-component">
+                            <label for="config-anim-per-row">1-row move duration (ms)</label>
+                            <input type="number" id="config-anim-per-row" value="700" min="200" max="3000">
+                        </div>
+                        <div class="form-component">
+                            <label for="config-auto-delay">Auto-play delay (ms)</label>
+                            <input type="number" id="config-auto-delay" value="500" min="0" max="5000">
+                        </div>
+                    </div>
+                </details>
                 <button onclick="startContest()">Submit</button>
             </div>
         </div>
